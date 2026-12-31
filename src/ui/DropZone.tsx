@@ -3,13 +3,16 @@ import type { RawFile } from '../engine/archive';
 import { fromInput } from './files';
 
 interface Props {
+  /** Number of parties in the remembered list. */
+  saved: number;
+  onForget: () => void;
   busy: string | null;
   compact: boolean;
   dragging: boolean;
   onAdd: (get: () => Promise<RawFile[]>) => void;
 }
 
-export function DropZone({ busy, compact, dragging, onAdd }: Props) {
+export function DropZone({ saved, onForget, busy, compact, dragging, onAdd }: Props) {
   const files = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
   const picked = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -29,7 +32,13 @@ export function DropZone({ busy, compact, dragging, onAdd }: Props) {
             <button className="on-dark" onClick={() => files.current?.click()}>Choose files</button>
             <button className="on-dark plain" onClick={() => folder.current?.click()}>Choose a folder</button>
           </div>
-          {!compact && <p className="drop-hint">Also add your party list or last month’s report. Every party on it is then shown, with its sales person, and earlier months carry over.</p>}
+          {saved > 0 ? (
+            <p className="drop-hint">
+              {saved} parties are remembered on this computer and will all be listed. <button className="forget" onClick={onForget}>Forget them</button>
+            </p>
+          ) : (
+            <p className="drop-hint">Add your party list too, once. Every party on it is then listed each month, also without sales.</p>
+          )}
         </>
       )}
       <input ref={files} type="file" multiple hidden accept=".zip,.rar,.xls,.xlsx,.xlsm,.xlsb" onChange={picked} data-testid="files" />

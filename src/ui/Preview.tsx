@@ -1,11 +1,26 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { COMPANIES } from '../engine/companies';
 import { monthLabel, type Party, type Report } from '../engine/report';
+import { REPORT_KINDS, type ReportKind } from '../engine/summaries';
+import { SplitTable } from './SplitTable';
 import { money } from './format';
 
 const PAGE = 60;
 
+/** The report on screen: a tab for each of the three, whichever ones are chosen for download. */
 export function Preview({ report, showSales }: { report: Report; showSales: boolean }) {
+  const [kind, setKind] = useState<ReportKind>('party');
+  const tabs = (
+    <div className="tabs" role="group" aria-label="Report shown">
+      {REPORT_KINDS.map((k) => (
+        <button key={k.id} aria-pressed={kind === k.id} onClick={() => setKind(k.id)}>{k.name}</button>
+      ))}
+    </div>
+  );
+  return kind === 'party' ? <PartyTable report={report} showSales={showSales} tabs={tabs} /> : <SplitTable report={report} kind={kind} tabs={tabs} />;
+}
+
+function PartyTable({ report, showSales, tabs }: { report: Report; showSales: boolean; tabs: ReactNode }) {
   const [month, setMonth] = useState('all');
   const [group, setGroup] = useState('all');
   const [query, setQuery] = useState('');
@@ -29,7 +44,7 @@ export function Preview({ report, showSales }: { report: Report; showSales: bool
   return (
     <section className="preview">
       <div className="preview-head">
-        <h2>Report</h2>
+        {tabs}
         <div className="filters">
           <label><span>Month</span>
             <select value={month} onChange={(e) => setMonth(e.target.value)}>
@@ -64,7 +79,7 @@ export function Preview({ report, showSales }: { report: Report; showSales: bool
           <tbody>
             {rows.slice(0, shown).map(({ p, cells, total }) => (
               <tr key={p.key} className={p.group === 'Columbus Group' ? 'own' : undefined}>
-                <th scope="row" className="stick">{p.name}</th>
+                <th scope="row" className="stick">{p.isNew && <mark>New</mark>}{p.name}</th>
                 <td>{p.gstin}</td>
                 {showSales && <td>{p.salesPerson}</td>}
                 <td>{p.state}</td><td>{p.group}</td><td>{p.region}</td>

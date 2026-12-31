@@ -1,10 +1,10 @@
 # Columbus Group party-wise sales
 
-A website that turns the monthly Tally registers of the 16 Columbus Group companies into the party-wise sales report in Excel.
+A website that turns the monthly Tally registers of the 16 Columbus Group companies into three Excel reports: Party Wise, Month Wise and State Wise sales.
 
 Add a `.zip`, a `.rar`, a folder, or the single Excel files. The website reads them, checks them and gives you the finished report to download.
 
-Files are read inside the browser. Nothing is uploaded, there is no database, and closing the page clears everything.
+Files are read inside the browser. Nothing is uploaded and there is no database. Only the party list is remembered, in the browser of the computer you use.
 
 ## Put it on GitHub
 
@@ -29,15 +29,22 @@ Anyone who has the address can open the page, but they see an empty page: no com
 ## Every month
 
 1. Drop the month's zip or rar on the page.
-2. Also drop your party list or the last report. Every party on it is then listed with its sales person, and a last report also brings its earlier months.
-3. Read the **Checks** list. Red points need action before you use the report.
-4. Click **Download Excel report**.
+2. The first time, also drop your party list. The browser remembers it, so every party is listed each month, also without sales. New parties are added at the end, marked yellow.
+3. To keep earlier months in the same report, also drop the last report.
+4. Read the **Checks** list. Red points need action before you use the report.
+5. Tick the reports you want: all three, two or one. Then click **Download**. Each report is its own Excel file, with one sheet per financial year. If the browser asks, allow several downloads.
 
-## How the report is worked out
+## How the reports are worked out
+
+All three come from the same entries, so their totals always agree.
+
+- **Party Wise**: one row per party, one column per selling company.
+- **Month Wise**: one row per selling company. For each month: Columbus Group, Others Group and total.
+- **State Wise**: one row per state that had an entry in the year, with its region. For each month: Columbus Group and Other Group.
 
 | Column | Rule |
 | --- | --- |
-| Company columns | Sum of **Taxable** per buyer: sales, less credit notes, plus B2C. Notes and journals without any GST are left out, unless you tick the option |
+| Company columns | Sum of **Taxable** per buyer: sales, less credit notes, plus B2C. Notes and journals without any GST are counted too, unless you untick the option |
 | Group | `Columbus Group` when the GSTIN is on the group list, otherwise `Others Group` |
 | State | From the first two digits of the GSTIN. Without a GSTIN: the place of supply in the B2C file |
 | Region | From the party list, otherwise from the state |
@@ -48,7 +55,7 @@ Anyone who has the address can open the page, but they see an empty page: no com
 
 **The company** comes from the heading inside the file, then from the folder name. If neither is clear, choose it in the file list.
 
-**A party list** is an Excel sheet with the headings GSTIN, Party Name, Sale Team Person, State, Group and Region. New parties go to the end of the report; add them to your list with a sales person.
+**A party list** is an Excel sheet with the headings GSTIN, Party Name, Sale Team Person, State, Group and Region. After a download the remembered list includes the new parties. To give them a sales person, fill it in the Excel file and drop that file next time, or drop an updated party list.
 
 **An earlier report** is replaced only for the company and month whose sale register you add. Amounts typed as text are turned into real numbers.
 
@@ -56,6 +63,7 @@ Anyone who has the address can open the page, but they see an empty page: no com
 
 - Group GSTINs and the 16 companies: `src/engine/companies.ts`
 - States and regions: `src/engine/gst.ts`
+- Company names and order in the Month Wise report: `src/engine/summaries.ts`
 
 ## For a developer
 

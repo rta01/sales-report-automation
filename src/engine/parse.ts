@@ -51,6 +51,8 @@ export interface RegisterFile {
 /** An earlier party-wise report, used to carry months, party names and sales persons forward. */
 export interface EarlierReport {
   type: 'report';
+  /** The copy this browser remembers; anything added by hand is trusted more. */
+  saved?: boolean;
   id: string;
   path: string;
   rows: {
@@ -402,5 +404,9 @@ export function parseWorkbook(path: string, data: Uint8Array): ParsedFile[] {
     .filter((f) => f != null);
   if (registers.length === 1) return [{ ...registers[0], id: path }];
   if (registers.length) return registers;
+  const summary = all.some((rows) => rows.slice(0, 5).some((r) => /^(companies name|state wise)$/i.test(text(r[0]))));
+  if (summary) {
+    return [{ type: 'unread', id: path, path, reason: 'This is a Month Wise or State Wise report. It holds totals only, so nothing can be built from it. To carry earlier months over, add the Party Wise report.' }];
+  }
   return [{ type: 'unread', id: path, path, reason: 'No register found. A register needs Date, Particulars and Taxable columns.' }];
 }

@@ -7,7 +7,8 @@ import { toExcel } from '../src/engine/excel';
 import { cleanStateName, gstinCheckDigitOk, regionOf, stateFromCode } from '../src/engine/gst';
 import { loadFiles, type Loaded } from '../src/engine/load';
 import { toDate, toNumber } from '../src/engine/parse';
-import { buildReport } from '../src/engine/report';
+import { buildReport, partyListOf } from '../src/engine/report';
+import { MONTH_WISE_ROWS, monthWise, stateWise } from '../src/engine/summaries';
 
 // All buyers and amounts below are invented.
 const CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -189,6 +190,18 @@ describe('party list', () => {
     expect(r.total).toBe(3900.3);
     expect(titles(r)).toContain('New parties, not in your list');
   });
+  it('remembers new parties for the next month, and a list added by hand wins over the remembered one', async () => {
+    const first = await load({ 'a/Sale.xlsx': sales(), 'list.xlsx': partyList() });
+    const remembered = partyListOf(buildReport(first.added.map((a) => a.parsed)));
+    const may = (await load({ 'b/Sale.xlsx': book(saleRows(INTL, [[day(35), 'Beta Stores', KERALA, '9', 10, 0.5]])) })).added.map((a) => a.parsed);
+    const next = buildReport([...may, remembered]);
+    const alpha = next.years[0].parties.find((p) => p.gstin === DELHI)!;
+    expect(alpha).toMatchObject({ name: 'ALPHA TRADERS', isNew: false, amounts: {} });
+    expect(next.years[0].parties).toHaveLength(6);
+    const changed = book([['GSTIN', 'Party Name', 'Sale Team Person', 'State', 'Group', 'Region'], [KERALA, 'BETA STORES (KOCHI)', 'NEW PERSON', 'Kerala', 'Others Group', 'South']]);
+    const withList = (await load({ 'list2.xlsx': changed })).added.map((a) => a.parsed);
+    expect(buildReport([...may, remembered, ...withList]).parties.find((p) => p.gstin === KERALA)!.salesPerson).toBe('NEW PERSON');
+  });
   it('can hide the parties without sales', async () => {
     const { added } = await load({ 'a/Sale.xlsx': sales(), 'list.xlsx': partyList() });
     const r = buildReport(added.map((a) => a.parsed), { listAll: false });
@@ -196,14 +209,14 @@ describe('party list', () => {
   });
 });
 
-it('leaves out notes and journals without GST unless asked', async () => {
+it('counts notes and journals without GST, and can leave them out', async () => {
   const { added } = await load({
     'a/Sale.xlsx': book(saleRows(INTL, [...SALES, [day(3), 'Alpha Traders', DELHI, 'DN/1', 700, 0, 0, null]])),
     'a/Credit.xlsx': book(noteRows(INTL, [[day(1), 'Alpha Traders', DELHI, 'Journal', '1', -900], [day(8), 'Alpha Traders', DELHI, 'Credit Note', 'CN/1', -100, -5]])),
   });
   const parsed = added.map((a) => a.parsed);
-  expect(buildReport(parsed).total).toBe(3700.3);
-  expect(buildReport(parsed, { countUntaxed: true }).total).toBe(3500.3);
+  expect(buildReport(parsed).total).toBe(3500.3);
+  expect(buildReport(parsed, { countUntaxed: false }).total).toBe(3700.3);
 });
 
 it('points out an empty company folder in a zip', async () => {
@@ -246,5 +259,56 @@ describe('Excel file', () => {
     const withNew = await reportOf({ 'old.xlsx': earlier, 'a/Sale.xlsx': book(saleRows(INTL, SALES)) });
     expect(withNew.total).toBe(3800.3);
     expect(withNew.parties.find((p) => p.gstin === DELHI)!.salesPerson).toBe('Someone');
+  });
+});
+
+describe('month wise and state wise', () => {
+  const EXCEL = { allMonths: false, fillSalesPerson: false, workings: false };
+  const twoYears = () => reportOf({
+    'a/Sale.xlsx': book(saleRows(INTL, [...SALES, [day(35), 'Beta Stores', KERALA, '9', 25, 1.25], [day(-40), 'Alpha Traders', DELHI, '99', 11, 0.55]])),
+    'b/Sale.xlsx': book(saleRows('Galaxy Footwear Pvt.Ltd.(205)', [[day(2), 'Alpha Traders', DELHI, '1', 400, 20]])),
+    'a/B2c.xlsx': book(b2cRows(INTL, 'Punjab', [[day(9), 'Walk In', 'TAX INVOICE', '7', 90, null, 8.1, 8.1]])),
+  });
+
+  it('splits group and others per company and per state, and both add up to the party report', async () => {
+    const r = await twoYears();
+    const [old, now] = r.years;
+    expect(MONTH_WISE_ROWS.map((x) => x.id).sort()).toEqual(COMPANIES.map((c) => c.id).sort());
+    expect(monthWise(now).find((x) => x.id === 'intl')).toMatchObject({
+      cells: { '2026-04': { group: 500, others: 3390.3 }, '2026-05': { others: 25 } },
+      total: { group: 500, others: 3415.3 },
+    });
+    expect(stateWise(now).map((x) => [x.state, x.region, x.category, x.total.group, x.total.others])).toEqual([
+      ['Delhi', 'North', 'Domestic', 500, 3400.3],
+      ['Kerala', 'South', 'Domestic', 0, 325],
+      ['Punjab', 'North', 'Domestic', 0, 90],
+    ]);
+    const sum = (rows: { total: { group: number; others: number } }[]) => rows.reduce((s, x) => s + x.total.group + x.total.others, 0);
+    expect(sum([...monthWise(old), ...monthWise(now)])).toBeCloseTo(r.total, 2);
+    expect(sum([...stateWise(old), ...stateWise(now)])).toBeCloseTo(r.total, 2);
+  });
+
+  it('writes the month wise workbook in the known layout', async () => {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await toExcel(await twoYears(), EXCEL, 'month'));
+    expect(wb.worksheets.map((w) => w.name)).toEqual(['FY 2026 - 27', 'FY 2025 - 26']);
+    const ws = wb.worksheets[0];
+    expect(ws.getCell('A3').value).toBe('Columbus International Shoes Pvt Ltd');
+    expect(ws.rowCount).toBe(18);
+    expect(ws.getCell('B3').value).toBe(500);
+    expect(ws.getCell('C3').value).toBe(3390.3);
+    expect(ws.getCell('D3').value).toEqual({ formula: 'B3+C3', result: 3890.3 });
+    expect(ws.getCell('AN3').value).toEqual({ formula: 'AL3+AM3', result: 3915.3 });
+    expect(ws.getCell('AN2').value).toBe('Total Sales');
+    expect(ws.getCell('B1').numFmt.replace('\\', '')).toBe('mmm-yy');
+  });
+
+  it('writes the state wise workbook in the known layout', async () => {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await toExcel(await twoYears(), EXCEL, 'state'));
+    const ws = wb.worksheets[0];
+    expect(['A2', 'B2', 'C2', 'D2', 'E2', 'AB1'].map((a) => ws.getCell(a).value)).toEqual(['State Wise', 'Region Wise', 'Sales Category', 'Columbus Group', 'Other Group', 'Grand Total']);
+    expect(['A3', 'B3', 'C3', 'D3', 'E3'].map((a) => ws.getCell(a).value)).toEqual(['Delhi', 'North', 'Domestic', 500, 3400.3]);
+    expect(ws.getCell('AC4').value).toMatchObject({ result: 325 });
   });
 });

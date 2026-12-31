@@ -11,6 +11,8 @@ export interface Party {
   state: string;
   group: 'Columbus Group' | 'Others Group';
   region: string;
+  /** Bought something, but is not in the party list. */
+  isNew: boolean;
   /** amounts[month][company] */
   amounts: Record<string, Partial<Record<CompanyId, number>>>;
 }
@@ -135,10 +137,10 @@ function removeRepeats(files: RegisterFile[]) {
   return lines;
 }
 
-export function buildReport(parsed: ParsedFile[], { countUntaxed = false, listAll = true }: ReportOptions = {}): Report {
+export function buildReport(parsed: ParsedFile[], { countUntaxed = true, listAll = true }: ReportOptions = {}): Report {
   const registers = parsed.filter((f): f is RegisterFile => f.type === 'register');
   // A plain party list is the most deliberate source, then the report with the latest month.
-  const lastMonth = (e: EarlierReport) => e.months[e.months.length - 1] ?? '9999';
+  const lastMonth = (e: EarlierReport) => (e.saved ? '' : e.months[e.months.length - 1] ?? '9999');
   const earlier = parsed
     .filter((f): f is EarlierReport => f.type === 'report')
     .sort((a, b) => (lastMonth(a) < lastMonth(b) ? 1 : lastMonth(a) > lastMonth(b) ? -1 : 0));
@@ -193,6 +195,7 @@ export function buildReport(parsed: ParsedFile[], { countUntaxed = false, listAl
         state,
         group: isGroup ? 'Columbus Group' : 'Others Group',
         region: known?.region || listRegions.get(state) || regionOf(state),
+        isNew: master.size > 0 && !known,
         amounts: {},
       };
       parties.set(key, p);
@@ -303,7 +306,7 @@ export function buildReport(parsed: ParsedFile[], { countUntaxed = false, listAl
       if (f.emptyFolder) add('fix', `Empty folder: ${f.path.replace(/\/$/, '')}`, 'There is no register in it. If this company had sales this month, add its sale register; without it those sales are missing. If it had none, remove this folder from the file list.');
       else add('fix', `Not read: ${fileOnly(f.path)}`, f.reason);
     }
-    if (f.type === 'report' && !f.months.length) add('info', `Party list: ${fileOnly(f.path)}`, `${f.rows.length} parties. Names, sales persons and regions come from it. Any amounts in it were not used, because the sheet does not say which month they belong to.`);
+    if (f.type === 'report' && !f.months.length && !f.saved) add('info', `Party list: ${fileOnly(f.path)}`, `${f.rows.length} parties. Names, sales persons and regions come from it. Any amounts in it were not used, because the sheet does not say which month they belong to.`);
     if (f.type !== 'register') continue;
     if (!f.company) add('fix', `Which company is ${fileOnly(f.path)}?`, 'The heading and folder name do not match any of the 16 companies. Choose the company in the file list; until then the file is left out.');
     if (f.conflict) add('check', `Heading and folder disagree: ${fileOnly(f.path)}`, `The heading says ${companyName(f.company!)}, the folder says ${companyName(f.conflict)}. The heading was used.`);
@@ -350,7 +353,7 @@ export function buildReport(parsed: ParsedFile[], { countUntaxed = false, listAl
     const bought = [...parties.values()].filter((p) => Object.keys(p.amounts).length);
     const fresh = bought.filter((p) => !master.has(p.key));
     const noPerson = bought.filter((p) => master.has(p.key) && !p.salesPerson);
-    if (fresh.length) add('check', 'New parties, not in your list', `${list(fresh.map((p) => p.name), 20)}. They are at the end of the report with Sale Team Person blank.`);
+    if (fresh.length) add('check', 'New parties, not in your list', `${list(fresh.map((p) => p.name), 20)}. They are added at the end of the report, marked yellow, with Sale Team Person blank.`);
     if (noPerson.length) add('check', 'Sale Team Person is blank in your list', `${list(noPerson.map((p) => p.name), 20)}.`);
   }
 
@@ -425,6 +428,23 @@ export function buildReport(parsed: ParsedFile[], { countUntaxed = false, listAl
     groupTotal,
     hasPartyList: master.size > 0,
     hasSalesPersons: [...master.values()].some((m) => m.salesPerson),
+  };
+}
+
+/** Every party of the newest year, ready to be used as next month's party list. */
+export function partyListOf(report: Report): EarlierReport {
+  const parties = report.years[report.years.length - 1].parties;
+  return {
+    type: 'report',
+    saved: true,
+    id: 'Party list remembered by this browser',
+    path: 'Party list remembered by this browser',
+    rows: parties.map((p) => ({ gstin: p.gstin, party: p.name, salesPerson: p.salesPerson, state: p.state, region: p.region, cells: [] })),
+    months: [],
+    textNumbers: 0,
+    repeatedRows: 0,
+    sum: 0,
+    statedSum: null,
   };
 }
 

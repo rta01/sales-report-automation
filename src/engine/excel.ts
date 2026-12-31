@@ -1,7 +1,8 @@
-import type { Borders, Fill, Workbook, Worksheet } from 'exceljs';
+import type { Border, Borders, Cell, Fill, Workbook, Worksheet } from 'exceljs';
 import { COMPANIES, companyById } from './companies';
 import { KIND_LABEL, round2 } from './parse';
 import { fyMonths, monthLabel, type Party, type Report } from './report';
+import { monthWise, stateWise, yearMonths, type ReportKind, type Split } from './summaries';
 
 export interface ExcelOptions {
   /** Show all 12 months of the year, or only the months that have figures. */
@@ -13,6 +14,7 @@ export interface ExcelOptions {
 }
 
 const CREAM: Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF2CB' } };
+const YELLOW: Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF00' } };
 const thin = { style: 'thin' as const, color: { argb: 'FF000000' } };
 const BOX: Partial<Borders> = { top: thin, left: thin, bottom: thin, right: thin };
 const NUM = '#,##0.00';
@@ -67,6 +69,7 @@ function reportSheet(ws: Worksheet, months: string[], parties: Party[], o: Excel
       const cell = row.getCell(c + 1);
       cell.value = v;
       cell.alignment = { horizontal: c === 1 ? 'left' : 'center', vertical: 'middle' };
+      if (p.isNew) cell.fill = YELLOW;
     });
     let sum = 0;
     months.forEach((m, mi) =>
@@ -181,23 +184,170 @@ function checksSheet(ws: Worksheet, report: Report) {
   if (!report.issues.length) ws.addRow(['', 'No open points', 'Every file was read and every total matched.']);
 }
 
-export function fillWorkbook(wb: Workbook, report: Report, o: ExcelOptions) {
+// ---------------------------------------------------------------- month wise and state wise
+
+const GREEN_HEAD: Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF38761D' } };
+const box = (style: Border['style']): Partial<Borders> => {
+  const side = { style, color: { argb: 'FF000000' } };
+  return { top: side, left: side, bottom: side, right: side };
+};
+const HAIR = box('hair');
+const CENTRE = { horizontal: 'center' as const, vertical: 'middle' as const };
+
+function heading(cell: Cell, font: string, top: boolean) {
+  cell.fill = top ? GREEN_HEAD : YELLOW;
+  cell.font = { name: font, size: 11, bold: true, color: { argb: top ? 'FFFFFFFF' : 'FF000000' } };
+  cell.alignment = { ...CENTRE, wrapText: true };
+  cell.border = BOX;
+}
+
+function amount(cell: Cell, value: number | undefined, font: string, border: Partial<Borders>) {
+  if (value != null) cell.value = value;
+  figure(cell, font, border);
+}
+
+/** A live formula, so the totals follow when somebody corrects an amount by hand. */
+function total(cell: Cell, formula: string, result: number, font: string, border: Partial<Borders>) {
+  cell.value = { formula, result: round2(result) };
+  figure(cell, font, border);
+}
+
+function figure(cell: Cell, font: string, border: Partial<Borders>) {
+  cell.numFmt = NUM;
+  cell.font = { name: font, size: 10 };
+  cell.alignment = CENTRE;
+  cell.border = border;
+}
+
+/** "B3+E3+H3…": the same column of every month block. */
+const everyNth = (first: number, step: number, count: number, row: number) =>
+  Array.from({ length: count }, (_, i) => `${colName(first + i * step)}${row}`).join('+');
+
+const both = (s: Split) => round2((s.group ?? 0) + (s.others ?? 0));
+
+/** Same layout as the existing Month Wise Sales workbook. */
+function monthWiseSheet(ws: Worksheet, year: Report['years'][number]) {
+  const months = yearMonths(year);
+  const end = 2 + months.length * 3;
+  ws.getColumn(1).width = 41;
+  for (let c = 2; c <= end + 2; c++) ws.getColumn(c).width = 16.44;
+  ws.getRow(1).height = 23.25;
+  ws.getRow(2).height = 27.6;
+  for (let c = 1; c <= end + 2; c++) {
+    heading(ws.getCell(1, c), 'Cambria', true);
+    heading(ws.getCell(2, c), 'Cambria', false);
+  }
+  ws.getCell('A1').value = 'Companies Name';
+  ws.getCell('A2').value = 'Group';
+  months.forEach((m, i) => {
+    const c = 2 + i * 3;
+    ws.getCell(1, c).value = monthDate(m);
+    ws.getCell(1, c).numFmt = 'mmm\\-yy';
+    ws.mergeCells(1, c, 1, c + 2);
+    ['Columbus Group', 'Others Group', 'Total'].forEach((h, j) => (ws.getCell(2, c + j).value = h));
+  });
+  ['Columbus Group', 'Others Group', 'Total Sales'].forEach((h, j) => (ws.getCell(1, end + j).value = h));
+  ['Columbus Group Total', 'Others Group Total', 'Total Sales'].forEach((h, j) => (ws.getCell(2, end + j).value = h));
+
+  monthWise(year).forEach((row, i) => {
+    const r = i + 3;
+    ws.getRow(r).height = 18.75;
+    const name = ws.getCell(r, 1);
+    name.value = row.name;
+    name.font = { name: 'Cambria', size: 10 };
+    name.alignment = { vertical: 'middle' };
+    name.border = HAIR;
+    months.forEach((m, k) => {
+      const c = 2 + k * 3;
+      const s = row.cells[m];
+      amount(ws.getCell(r, c), s?.group, 'Calibri', HAIR);
+      amount(ws.getCell(r, c + 1), s?.others, 'Calibri', HAIR);
+      if (s) total(ws.getCell(r, c + 2), `${colName(c)}${r}+${colName(c + 1)}${r}`, both(s), 'Calibri', HAIR);
+      else amount(ws.getCell(r, c + 2), undefined, 'Calibri', HAIR);
+    });
+    total(ws.getCell(r, end), everyNth(2, 3, months.length, r), row.total.group, 'Calibri', HAIR);
+    total(ws.getCell(r, end + 1), everyNth(3, 3, months.length, r), row.total.others, 'Calibri', HAIR);
+    total(ws.getCell(r, end + 2), `${colName(end)}${r}+${colName(end + 1)}${r}`, both(row.total), 'Calibri', HAIR);
+  });
+  ws.views = [{ state: 'frozen', xSplit: 1, ySplit: 2, topLeftCell: 'B3', activeCell: 'B3' }];
+}
+
+/** Same layout as the existing State Wise Sales workbook. */
+function stateWiseSheet(ws: Worksheet, year: Report['years'][number]) {
+  const FONT = 'Times New Roman';
+  const months = yearMonths(year);
+  const end = 4 + months.length * 2;
+  const rows = stateWise(year);
+  // Wide enough for the longest state name, which is also longer than in the old workbook.
+  ws.getColumn(1).width = Math.max(18, ...rows.map((r) => r.state.length + 2));
+  ws.getColumn(2).width = 15.33;
+  ws.getColumn(3).width = 15.22;
+  for (let c = 4; c <= end + 1; c++) ws.getColumn(c).width = 15.78;
+  for (let r = 1; r <= rows.length + 2; r++) ws.getRow(r).height = 21.75;
+  for (let c = 1; c <= end + 1; c++) {
+    heading(ws.getCell(1, c), FONT, true);
+    heading(ws.getCell(2, c), FONT, false);
+  }
+  ws.mergeCells(1, 1, 1, 3);
+  ['State Wise', 'Region Wise', 'Sales Category'].forEach((h, j) => (ws.getCell(2, j + 1).value = h));
+  months.forEach((m, i) => {
+    const c = 4 + i * 2;
+    ws.getCell(1, c).value = monthDate(m);
+    ws.getCell(1, c).numFmt = 'mmm\\ yyyy';
+  });
+  ws.getCell(1, end).value = 'Grand Total';
+  for (let c = 4; c <= end; c += 2) {
+    ws.mergeCells(1, c, 1, c + 1);
+    ws.getCell(2, c).value = 'Columbus Group';
+    ws.getCell(2, c + 1).value = 'Other Group';
+  }
+
+  rows.forEach((row, i) => {
+    const r = i + 3;
+    [row.state, row.region || null, row.category].forEach((v, j) => {
+      const cell = ws.getCell(r, j + 1);
+      cell.value = v;
+      cell.font = { name: FONT, size: 10 };
+      cell.alignment = j ? CENTRE : { vertical: 'middle' };
+      cell.border = BOX;
+    });
+    months.forEach((m, k) => {
+      amount(ws.getCell(r, 4 + k * 2), row.cells[m]?.group, FONT, BOX);
+      amount(ws.getCell(r, 5 + k * 2), row.cells[m]?.others, FONT, BOX);
+    });
+    total(ws.getCell(r, end), everyNth(4, 2, months.length, r), row.total.group, FONT, BOX);
+    total(ws.getCell(r, end + 1), everyNth(5, 2, months.length, r), row.total.others, FONT, BOX);
+  });
+  ws.views = [{ state: 'frozen', xSplit: 1, ySplit: 2, topLeftCell: 'B3', activeCell: 'B3' }];
+}
+
+const FILE_NAME: Record<ReportKind, string> = {
+  party: 'Columbus Party Wise Sales',
+  month: 'Columbus Month Wise Sales',
+  state: 'Columbus State Wise Sales',
+};
+export const excelName = (report: Report, kind: ReportKind) =>
+  `${FILE_NAME[kind]} ${monthLabel(report.months[report.months.length - 1])}.xlsx`;
+
+export function fillWorkbook(wb: Workbook, report: Report, o: ExcelOptions, kind: ReportKind) {
   // The newest year is the one people open the file for.
   for (const y of [...report.years].reverse()) {
-    const start = +y.label.slice(3, 7);
-    reportSheet(wb.addWorksheet(y.label), o.allMonths ? fyMonths(start) : y.months, y.parties, o);
+    const ws = wb.addWorksheet(y.label);
+    if (kind === 'month') monthWiseSheet(ws, y);
+    else if (kind === 'state') stateWiseSheet(ws, y);
+    else reportSheet(ws, o.allMonths ? fyMonths(+y.label.slice(3, 7)) : y.months, y.parties, o);
   }
-  if (o.workings) {
+  if (kind === 'party' && o.workings) {
     summarySheet(wb.addWorksheet('Company Summary'), report);
     if (report.lines.length) vouchersSheet(wb.addWorksheet('Vouchers'), report);
     checksSheet(wb.addWorksheet('Checks'), report);
   }
 }
 
-export async function toExcel(report: Report, o: ExcelOptions): Promise<ArrayBuffer> {
+export async function toExcel(report: Report, o: ExcelOptions, kind: ReportKind = 'party'): Promise<ArrayBuffer> {
   const { default: ExcelJS } = await import('exceljs');
   const wb = new ExcelJS.Workbook();
   wb.calcProperties.fullCalcOnLoad = true;
-  fillWorkbook(wb, report, o);
+  fillWorkbook(wb, report, o, kind);
   return (await wb.xlsx.writeBuffer()) as ArrayBuffer;
 }
