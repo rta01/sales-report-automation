@@ -159,10 +159,10 @@ function vouchersSheet(ws: Worksheet, report: Report) {
       l.gstin || (l.kind === 'export' ? 'Sales Export' : 'Un - Registered'),
       l.stateUsed,
       l.taxable,
-      l.duplicateOf ? 'No' : 'Yes',
+      l.duplicateOf || l.leftOut ? 'No' : 'Yes',
       l.file,
       l.row,
-      l.duplicateOf ? `Already in ${l.duplicateOf}` : null,
+      l.duplicateOf ? `Already in ${l.duplicateOf}` : l.leftOut ?? null,
     ]);
     row.getCell(1).numFmt = 'dd-mmm-yy';
     row.getCell(8).numFmt = NUM;

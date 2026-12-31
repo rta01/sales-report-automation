@@ -39,12 +39,12 @@ export function FileList({ parsed, results, onCompany, onRemove, onClear }: Prop
                         </select>
                       </td>
                       <td>{KIND_LABEL[f.kind]}</td>
-                      <td className="num">{r.counted}{r.duplicates > 0 && <small>{r.duplicates} already counted</small>}</td>
+                      <td className="num">{r.counted}{r.duplicates > 0 && <small>{r.duplicates} already counted</small>}{r.leftOut > 0 && <small>{r.leftOut} without GST, left out</small>}</td>
                       <td className="num">{money(f.sum)}</td>
                       <td>{r.totalMatches == null ? 'No total in file' : r.totalMatches ? <span className="good">Matches</span> : <span className="bad">Does not match</span>}</td>
                     </>
                   ) : f.type === 'report' ? (
-                    <><td>All companies</td><td>Earlier report</td><td className="num">{f.rows.length} parties</td><td className="num">{money(f.sum)}</td><td>{f.months.length} months</td></>
+                    <><td>All companies</td><td>{f.months.length ? 'Earlier report' : 'Party list'}</td><td className="num">{f.rows.length} parties</td><td className="num">{f.months.length > 0 && money(f.sum)}</td><td>{f.months.length > 0 && `${f.months.length} months`}</td></>
                   ) : (
                     <td colSpan={5} className="bad">{f.type === 'unread' ? f.reason : ''}</td>
                   )}

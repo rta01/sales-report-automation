@@ -23,6 +23,8 @@ export function App() {
   const [allMonths, setAllMonths] = useState(false);
   const [fillSales, setFillSales] = useState(true);
   const [workings, setWorkings] = useState(true);
+  const [listAll, setListAll] = useState(true);
+  const [countUntaxed, setCountUntaxed] = useState(false);
   const loadedRef = useRef(loaded);
   loadedRef.current = loaded;
   const busyRef = useRef(false);
@@ -82,7 +84,7 @@ export function App() {
     () => loaded.map(({ parsed: p }) => (p.type === 'register' && chosen[p.id] ? { ...p, company: chosen[p.id], conflict: undefined } : p)),
     [loaded, chosen],
   );
-  const report = useMemo(() => buildReport(parsed), [parsed]);
+  const report = useMemo(() => buildReport(parsed, { listAll, countUntaxed }), [parsed, listAll, countUntaxed]);
   const started = loaded.length > 0;
   const ready = report.months.length > 0;
   const toFix = report.issues.filter((i) => i.level === 'fix').length;
@@ -145,8 +147,12 @@ export function App() {
                 <label><input type="checkbox" checked={allMonths} onChange={(e) => setAllMonths(e.target.checked)} /> Show all 12 months, April to March</label>
                 <label><input type="checkbox" checked={workings} onChange={(e) => setWorkings(e.target.checked)} /> Add summary, voucher and check sheets</label>
                 {report.hasSalesPersons && (
-                  <label><input type="checkbox" checked={fillSales} onChange={(e) => setFillSales(e.target.checked)} /> Fill Sale Team Person from the earlier report</label>
+                  <label><input type="checkbox" checked={fillSales} onChange={(e) => setFillSales(e.target.checked)} /> Fill Sale Team Person from your party list</label>
                 )}
+                {report.hasPartyList && (
+                  <label><input type="checkbox" checked={listAll} onChange={(e) => setListAll(e.target.checked)} /> List every party, also those with no sales</label>
+                )}
+                <label><input type="checkbox" checked={countUntaxed} onChange={(e) => setCountUntaxed(e.target.checked)} /> Count notes and journals without GST</label>
               </fieldset>
             </section>
           )}

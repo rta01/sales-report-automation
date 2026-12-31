@@ -13,6 +13,7 @@ export function Preview({ report, showSales }: { report: Report; showSales: bool
   const active = month !== 'all' && report.months.includes(month) ? [month] : report.months;
 
   const rows = useMemo(() => {
+    const inReport = new Set(report.years[report.years.length - 1].parties.map((p) => p.key));
     const q = query.trim().toLowerCase();
     return report.parties
       .filter((p) => (group === 'all' || p.group === group) && (!q || `${p.name} ${p.gstin} ${p.state}`.toLowerCase().includes(q)))
@@ -20,7 +21,7 @@ export function Preview({ report, showSales }: { report: Report; showSales: bool
         const cells = COMPANIES.map((c) => active.reduce((s, m) => s + (p.amounts[m]?.[c.id] ?? 0), 0));
         return { p, cells, total: cells.reduce((a, b) => a + b, 0), any: active.some((m) => p.amounts[m]) };
       })
-      .filter((r) => r.any || r.p.group === 'Columbus Group');
+      .filter((r) => r.any || inReport.has(r.p.key));
   }, [report, group, query, active.join()]);
 
   const totals = COMPANIES.map((_, i) => rows.reduce((s, r) => s + r.cells[i], 0));

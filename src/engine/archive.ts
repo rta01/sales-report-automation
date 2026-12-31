@@ -8,6 +8,8 @@ export interface RawFile {
 export interface Unpacked {
   files: RawFile[];
   problems: { path: string; reason: string }[];
+  /** Folders inside an archive that hold nothing: usually a forgotten register. */
+  emptyFolders: string[];
 }
 
 const startsWith = (d: Uint8Array, ...bytes: number[]) => bytes.every((b, i) => d[i] === b);
@@ -22,13 +24,14 @@ const inside = (p: string) => p.replace(/\\/g, '/').replace(/^\/+/, '');
 
 const unzipAll = (data: Uint8Array) =>
   new Promise<Record<string, Uint8Array>>((ok, fail) =>
-    unzip(data, { filter: (f) => !f.name.endsWith('/') && !isJunk(f.name) }, (e, r) => (e ? fail(e) : ok(r))),
+    unzip(data, { filter: (f) => !isJunk(f.name) }, (e, r) => (e ? fail(e) : ok(r))),
   );
 
 /** `rarWasm` supplies the RAR decoder; it is only called when a .rar is added. */
 export async function unpack(input: RawFile[], rarWasm: () => Promise<ArrayBuffer>): Promise<Unpacked> {
   const files: RawFile[] = [];
   const problems: Unpacked['problems'] = [];
+  const folders = new Set<string>();
 
   const visit = async (f: RawFile, depth: number): Promise<void> => {
     if (isJunk(f.path)) return;
@@ -50,10 +53,14 @@ export async function unpack(input: RawFile[], rarWasm: () => Promise<ArrayBuffe
           const { createExtractorFromData } = await import('node-unrar-js');
           const buffer = f.data.slice().buffer;
           const rar = await createExtractorFromData({ data: buffer, wasmBinary: await rarWasm() });
+          for (const h of rar.getFileList().fileHeaders) if (h.flags.directory) folders.add(inside(h.name));
           const { files: entries } = rar.extract({ files: (h) => !h.flags.directory && !isJunk(h.name) });
           for (const e of entries) if (e.extraction) found.push({ path: inside(e.fileHeader.name), data: e.extraction });
         } else {
-          for (const [name, data] of Object.entries(await unzipAll(f.data))) found.push({ path: inside(name), data });
+          for (const [name, data] of Object.entries(await unzipAll(f.data))) {
+            if (/[\\/]$/.test(name)) folders.add(inside(name).replace(/\/$/, ''));
+            else found.push({ path: inside(name), data });
+          }
         }
         if (!found.length) problems.push({ path: f.path, reason: 'The archive is empty.' });
         for (const x of found) await visit(x, depth + 1);
@@ -68,5 +75,6 @@ export async function unpack(input: RawFile[], rarWasm: () => Promise<ArrayBuffe
   };
 
   for (const f of input) await visit(f, 0);
-  return { files, problems };
+  const emptyFolders = [...folders].filter((d) => ![...files.map((f) => f.path), ...folders].some((p) => p.startsWith(`${d}/`)));
+  return { files, problems, emptyFolders };
 }

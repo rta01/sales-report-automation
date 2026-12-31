@@ -25,6 +25,8 @@ export interface Line {
   taxable: number;
   igst: number;
   cgst: number;
+  /** A credit note, debit note or journal that carries no GST at all. */
+  untaxedAdjustment: boolean;
   /** Place of supply, when the file states it (B2C files do). */
   state: string | null;
   kind: DocKind;
@@ -59,6 +61,7 @@ export interface EarlierReport {
     region: string;
     cells: { company: CompanyId; month: string; amount: number }[];
   }[];
+  /** Empty for a plain party list, or a sheet that does not say its month. */
   months: string[];
   textNumbers: number;
   repeatedRows: number;
@@ -72,6 +75,7 @@ export interface UnreadFile {
   id: string;
   path: string;
   reason: string;
+  emptyFolder?: boolean;
 }
 
 export type ParsedFile = RegisterFile | EarlierReport | UnreadFile;
@@ -164,6 +168,7 @@ interface Cols {
   taxable: number;
   igst: number;
   cgst: number;
+  sgst: number;
 }
 
 /** Columns are found by heading, never by position: the three kinds of file differ. */
@@ -179,6 +184,7 @@ function readHeader(row: Row): Cols | null {
     taxable: at(/^taxable/),
     igst: at(/^integrated|^igst/),
     cgst: at(/^central|^cgst/),
+    sgst: at(/^state|^sgst/),
   };
   return cols.date >= 0 && cols.party >= 0 && cols.taxable >= 0 ? cols : null;
 }
@@ -259,17 +265,21 @@ function parseRegister(rows: Row[], offset: number, path: string, date1904: bool
       flipped++;
     }
     const rawG = cols.gstin >= 0 ? text(r[cols.gstin]).toUpperCase() : '';
+    const tax = (c: number) => toNumber(r[c]) ?? 0;
+    const voucher = cols.voucher >= 0 ? text(r[cols.voucher]) : '';
+    const adjustment = kind === 'note' || /journal|credit|debit/i.test(vchType) || /^(CN|DN)\b/i.test(voucher);
     const g = rawG.replace(/[^A-Z0-9]/g, '');
     lines.push({
       date,
       party: party || '(no name)',
       gstin: looksLikeGstin(g) ? g : '',
       rawGstin: looksLikeGstin(g) ? '' : rawG,
-      voucher: cols.voucher >= 0 ? text(r[cols.voucher]) : '',
+      voucher,
       vchType,
       taxable: round2(amount),
-      igst: toNumber(r[cols.igst]) ?? 0,
-      cgst: toNumber(r[cols.cgst]) ?? 0,
+      igst: tax(cols.igst),
+      cgst: tax(cols.cgst),
+      untaxedAdjustment: adjustment && !tax(cols.igst) && !tax(cols.cgst) && !tax(cols.sgst),
       state: place,
       kind,
       row: rowNo,
@@ -300,13 +310,13 @@ const companyByHeader = new Map(COMPANIES.map((c) => [squash(c.header), c.id]));
 function parseReportSheet(rows: Row[], date1904: boolean) {
   const at = rows.slice(0, 10).findIndex((r) => {
     const h = r.map((c) => text(c).toLowerCase());
-    return /^gstin/.test(h[0] ?? '') && h.includes('party name') && r.some((c) => companyByHeader.has(squash(text(c))));
+    return /^gstin/.test(h[0] ?? '') && h.some((x) => /party name$/.test(x)) && !h.includes('date');
   });
   if (at < 0) return null;
   const head = rows[at];
   const h = head.map((c) => text(c).toLowerCase());
   const col = (re: RegExp) => h.findIndex((x) => re.test(x));
-  const cParty = col(/^party name/);
+  const cParty = col(/party name$/);
   const cSales = col(/^sales? (team )?person/);
   const cState = col(/^state/);
   const cRegion = col(/^region/);
@@ -315,11 +325,10 @@ function parseReportSheet(rows: Row[], date1904: boolean) {
   const amountCols: { c: number; company: CompanyId; month: string }[] = [];
   let month: string | null = null;
   for (let c = 0; c < head.length; c++) {
-    month = toMonth(rows[at - 1]?.[c], date1904) ?? month;
+    month = (at > 0 ? toMonth(rows[at - 1][c], date1904) : null) ?? month;
     const company = companyByHeader.get(squash(text(head[c])));
     if (company && month) amountCols.push({ c, company, month });
   }
-  if (!amountCols.length) return null;
 
   const out: EarlierReport['rows'] = [];
   const seen = new Set<string>();
@@ -330,7 +339,7 @@ function parseReportSheet(rows: Row[], date1904: boolean) {
     const g = text(r[0]);
     const party = text(r[cParty]);
     if ((!g && !party) || /^(grand )?total/i.test(g + party)) continue;
-    if (cGrand >= 0) stated = (stated ?? 0) + (toNumber(r[cGrand]) ?? 0);
+    if (cGrand >= 0 && amountCols.length) stated = (stated ?? 0) + (toNumber(r[cGrand]) ?? 0);
     const fingerprint = JSON.stringify(r.map(text));
     if (seen.has(fingerprint)) {
       repeatedRows++;

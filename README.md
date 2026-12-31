@@ -29,7 +29,7 @@ Anyone who has the address can open the page, but they see an empty page: no com
 ## Every month
 
 1. Drop the month's zip or rar on the page.
-2. To keep earlier months in the same report, also drop the last report.
+2. Also drop your party list or the last report. Every party on it is then listed with its sales person, and a last report also brings its earlier months.
 3. Read the **Checks** list. Red points need action before you use the report.
 4. Click **Download Excel report**.
 
@@ -37,16 +37,18 @@ Anyone who has the address can open the page, but they see an empty page: no com
 
 | Column | Rule |
 | --- | --- |
-| Company columns | Sum of **Taxable** per buyer: sales, less credit notes, plus B2C and debit notes |
+| Company columns | Sum of **Taxable** per buyer: sales, less credit notes, plus B2C. Notes and journals without any GST are left out, unless you tick the option |
 | Group | `Columbus Group` when the GSTIN is on the group list, otherwise `Others Group` |
 | State | From the first two digits of the GSTIN. Without a GSTIN: the place of supply in the B2C file |
-| Region | From the state, the same way as the existing report |
-| Sale Team Person | Blank, unless an earlier report is added and the option is on |
-| Party Name | The group list, then the earlier report, then the spelling used most often in the registers |
+| Region | From the party list, otherwise from the state |
+| Sale Team Person | From the party list or last report. Blank without one, and for new parties |
+| Party Name | From the party list or last report, otherwise the spelling used most often in the registers |
 
 **Nothing is counted twice.** Some sale registers already contain the credit notes and B2C bills. An entry with the same company, date, voucher number, buyer and amount counts once, however many files hold it.
 
 **The company** comes from the heading inside the file, then from the folder name. If neither is clear, choose it in the file list.
+
+**A party list** is an Excel sheet with the headings GSTIN, Party Name, Sale Team Person, State, Group and Region. New parties go to the end of the report; add them to your list with a sales person.
 
 **An earlier report** is replaced only for the company and month whose sale register you add. Amounts typed as text are turned into real numbers.
 

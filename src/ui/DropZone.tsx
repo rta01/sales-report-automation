@@ -29,7 +29,7 @@ export function DropZone({ busy, compact, dragging, onAdd }: Props) {
             <button className="on-dark" onClick={() => files.current?.click()}>Choose files</button>
             <button className="on-dark plain" onClick={() => folder.current?.click()}>Choose a folder</button>
           </div>
-          {!compact && <p className="drop-hint">Optional: add last month’s report too, and its earlier months, party names and sales persons carry over.</p>}
+          {!compact && <p className="drop-hint">Also add your party list or last month’s report. Every party on it is then shown, with its sales person, and earlier months carry over.</p>}
         </>
       )}
       <input ref={files} type="file" multiple hidden accept=".zip,.rar,.xls,.xlsx,.xlsm,.xlsb" onChange={picked} data-testid="files" />

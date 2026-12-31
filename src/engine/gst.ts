@@ -7,7 +7,7 @@ const STATES: Record<string, [state: string, region: string]> = {
   '05': ['Uttarakhand', 'North'],
   '06': ['Haryana', 'North'],
   '07': ['Delhi', 'North'],
-  '08': ['Rajasthan', 'West'],
+  '08': ['Rajasthan', 'North'],
   '09': ['Uttar Pradesh', 'North'],
   '10': ['Bihar', 'East'],
   '11': ['Sikkim', 'East'],

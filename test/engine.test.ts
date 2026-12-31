@@ -154,12 +154,62 @@ describe('report', () => {
     wrongTotal.push([null, 'Grand Total', '', '', 1]);
     expect(titles(await reportOf({ 'a/Sale.xlsx': book(wrongTotal) }))).toContain('Total does not match');
     expect(titles(await reportOf({ 'Sale.xlsx': book(saleRows('UNKNOWN TRADERS', SALES)) }))).toContain('Which company is');
-    expect(titles(await reportOf({ 'a/Credit.xlsx': book(noteRows(INTL, [[day(1), 'A', DELHI, 'Credit Note', '1', -5]])) }))).toContain('Sale register missing');
+    expect(titles(await reportOf({ 'a/Credit.xlsx': book(noteRows(INTL, [[day(1), 'A', DELHI, 'Credit Note', '1', -5, -0.25]])) }))).toContain('Sale register missing');
     const bad = DELHI.slice(0, 14) + (DELHI[14] === 'A' ? 'B' : 'A');
     expect(titles(await reportOf({ 'a/Sale.xlsx': book(saleRows(INTL, [[day(1), 'A', bad, '1', 10, 1]])) }))).toContain('GSTIN looks mistyped');
     const revised: Cells[] = [[day(1), 'Alpha Traders', DELHI, '1', 1100, 55]];
     expect(titles(await reportOf({ 'a/Sale.xlsx': book(saleRows(INTL, SALES)), 'b/Sale.xlsx': book(saleRows(INTL, revised)) }))).toContain('Same voucher, two different amounts');
   });
+});
+
+describe('party list', () => {
+  const partyList = () => book([
+    ['GSTIN ', 'Origional Party Name ', 'Sale Team Person', 'State', 'Group', 'Region', 'Columbus International Pvt Ltd'],
+    [MARKETING, 'COLUMBUS MARKETING PVT LTD', 'GROUP', 'Delhi', 'Columbus Group', 'North', null],
+    [KERALA, 'BETA STORES (KOCHI)', 'RAVI', 'Kerala', 'Others Group', 'South', '9,999.00'],
+    [gstin('08ABCDE1234F1Z'), 'NO SALES TRADERS', 'RAVI', 'Rajasthan', 'Others Group', 'North', null],
+    ['UN - REGISTERED', 'WALK IN CUSTOMER & CASH', 'ANIL', 'Haryana', 'Others Group', 'North', null],
+  ]);
+  const sales = () => book(saleRows(INTL, [
+    ...SALES,
+    [day(5), 'Walk In', 'TAX INVOICE', '5', 40, null, 3.6, 3.6],
+    [day(6), 'Walk In Customer', 'TAX INVOICE', '6', 60, null, 5.4, 5.4],
+  ]));
+
+  it('lists every party in list order with its sales person; new ones come last', async () => {
+    const r = await reportOf({ 'a/Sale.xlsx': sales(), 'list.xlsx': partyList() });
+    expect(r.years[0].parties.map((p) => [p.name, p.salesPerson])).toEqual([
+      ['COLUMBUS MARKETING PVT LTD', 'GROUP'],
+      ['BETA STORES (KOCHI)', 'RAVI'],
+      ['NO SALES TRADERS', 'RAVI'],
+      ['WALK IN CUSTOMER & CASH', 'ANIL'],
+      ['ALPHA TRADERS', ''],
+      ['WALK IN', ''],
+    ]);
+    expect(r.total).toBe(3900.3);
+    expect(titles(r)).toContain('New parties, not in your list');
+  });
+  it('can hide the parties without sales', async () => {
+    const { added } = await load({ 'a/Sale.xlsx': sales(), 'list.xlsx': partyList() });
+    const r = buildReport(added.map((a) => a.parsed), { listAll: false });
+    expect(r.years[0].parties.some((p) => p.name === 'NO SALES TRADERS')).toBe(false);
+  });
+});
+
+it('leaves out notes and journals without GST unless asked', async () => {
+  const { added } = await load({
+    'a/Sale.xlsx': book(saleRows(INTL, [...SALES, [day(3), 'Alpha Traders', DELHI, 'DN/1', 700, 0, 0, null]])),
+    'a/Credit.xlsx': book(noteRows(INTL, [[day(1), 'Alpha Traders', DELHI, 'Journal', '1', -900], [day(8), 'Alpha Traders', DELHI, 'Credit Note', 'CN/1', -100, -5]])),
+  });
+  const parsed = added.map((a) => a.parsed);
+  expect(buildReport(parsed).total).toBe(3700.3);
+  expect(buildReport(parsed, { countUntaxed: true }).total).toBe(3500.3);
+});
+
+it('points out an empty company folder in a zip', async () => {
+  const zip = zipSync({ 'Galaxy Footwear J -37/': new Uint8Array(0), [`${INTL}/Sale.xlsx`]: book(saleRows(INTL, SALES)) });
+  const r = await reportOf({ 'all.zip': zip });
+  expect(titles(r)).toContain('Empty folder: Galaxy Footwear J -37');
 });
 
 describe('Excel file', () => {

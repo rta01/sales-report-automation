@@ -21,6 +21,8 @@ export interface CountedLine extends Line {
   /** Path of the file that already held this entry, when it was not counted again. */
   duplicateOf?: string;
   stateUsed: string;
+  /** Set when the entry was left out on purpose. */
+  leftOut?: string;
 }
 
 export interface Issue {
@@ -34,6 +36,7 @@ export interface FileResult {
   path: string;
   counted: number;
   duplicates: number;
+  leftOut: number;
   countedSum: number;
   /** true = matches the total printed in the file, null = the file has no total. */
   totalMatches: boolean | null;
@@ -59,6 +62,14 @@ export interface Report {
   total: number;
   groupTotal: number;
   hasSalesPersons: boolean;
+  hasPartyList: boolean;
+}
+
+export interface ReportOptions {
+  /** Count credit notes, debit notes and journals that carry no GST. */
+  countUntaxed?: boolean;
+  /** With a party list: also show the parties that bought nothing. */
+  listAll?: boolean;
 }
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -124,41 +135,64 @@ function removeRepeats(files: RegisterFile[]) {
   return lines;
 }
 
-export function buildReport(parsed: ParsedFile[]): Report {
+export function buildReport(parsed: ParsedFile[], { countUntaxed = false, listAll = true }: ReportOptions = {}): Report {
   const registers = parsed.filter((f): f is RegisterFile => f.type === 'register');
-  const earlier = parsed.filter((f): f is EarlierReport => f.type === 'report');
+  // A plain party list is the most deliberate source, then the report with the latest month.
+  const lastMonth = (e: EarlierReport) => e.months[e.months.length - 1] ?? '9999';
+  const earlier = parsed
+    .filter((f): f is EarlierReport => f.type === 'report')
+    .sort((a, b) => (lastMonth(a) < lastMonth(b) ? 1 : lastMonth(a) > lastMonth(b) ? -1 : 0));
   const issues: Issue[] = [];
   const add = (level: Issue['level'], title: string, detail: string) => issues.push({ level, title, detail });
 
   // ---- who is who: names and sales persons come from an earlier report when there is one
-  const master = new Map<string, { name: string; salesPerson: string }>();
+  interface Known { gstin: string; name: string; salesPerson: string; state: string; region: string; order: number }
+  const master = new Map<string, Known>();
+  const listRegions = new Map<string, string>();
   for (const e of earlier) {
     for (const r of e.rows) {
-      if (looksLikeGstin(r.gstin) && !master.has(r.gstin)) master.set(r.gstin, { name: r.party, salesPerson: r.salesPerson });
+      const isGstin = looksLikeGstin(r.gstin);
+      const state = (isGstin && stateFromCode(r.gstin.slice(0, 2))) || r.state;
+      const key = isGstin ? r.gstin : `${r.gstin || 'Un - Registered'}|${tidyName(r.party)}|${state}`;
+      const held = master.get(key);
+      if (!held) master.set(key, { gstin: isGstin ? r.gstin : '', name: r.party, salesPerson: r.salesPerson, state, region: r.region, order: master.size });
+      else held.salesPerson ||= r.salesPerson;
+      if (r.region && !listRegions.has(state)) listRegions.set(state, r.region);
     }
   }
+  /** Finds "X" in a list that says "X & CASH", so all of that counter's bills share one row. */
+  const unregistered = [...master.entries()].filter(([, m]) => !m.gstin && m.state !== 'Export');
+  const listed = (name: string, state: string) => {
+    const n = tidyName(name);
+    const same = unregistered.filter(([, m]) => m.state === state);
+    return same.find(([, m]) => tidyName(m.name) === n) ?? (n.length >= 8 ? same.find(([, m]) => tidyName(m.name).startsWith(n)) : undefined);
+  };
   const groupNames = new Map(GROUP_PARTIES.map((p) => [p.gstin, p.name]));
 
   const lines = removeRepeats(registers);
-  const counted = lines.filter((l) => !l.duplicateOf);
+  if (!countUntaxed) {
+    for (const l of lines) if (l.untaxedAdjustment && !l.duplicateOf) l.leftOut = 'Note or journal without GST';
+  }
+  const counted = lines.filter((l) => !l.duplicateOf && !l.leftOut);
 
   // ---- parties
   const parties = new Map<string, Party>();
   const nameVotes = new Map<string, Map<string, number>>();
   const party = (gstin: string, shown: string, name: string, state: string, salesPerson = ''): Party => {
-    const key = gstin || `${shown}|${tidyName(name)}|${state}`;
+    const match = !gstin && shown !== 'Sales Export' ? listed(name, state) : undefined;
+    const key = gstin || match?.[0] || `${shown}|${tidyName(name)}|${state}`;
     let p = parties.get(key);
     if (!p) {
-      const known = master.get(gstin);
+      const known = master.get(key);
       const isGroup = GROUP_GSTINS.has(gstin);
       p = {
         key,
-        gstin: gstin || shown,
-        name: groupNames.get(gstin) ?? known?.name ?? tidyName(name),
+        gstin: gstin || match?.[0].split('|')[0] || shown,
+        name: known?.name ?? groupNames.get(gstin) ?? tidyName(name),
         salesPerson: known?.salesPerson || salesPerson,
         state,
         group: isGroup ? 'Columbus Group' : 'Others Group',
-        region: regionOf(state),
+        region: known?.region || listRegions.get(state) || regionOf(state),
         amounts: {},
       };
       parties.set(key, p);
@@ -171,7 +205,9 @@ export function buildReport(parsed: ParsedFile[]): Report {
   };
 
   // The group list always heads the report.
-  for (const g of GROUP_PARTIES) party(g.gstin, '', g.name, stateFromCode(g.gstin.slice(0, 2))!, 'Columbus Group');
+  // With a party list, the list decides which of them to show.
+  if (!master.size) for (const g of GROUP_PARTIES) party(g.gstin, '', g.name, stateFromCode(g.gstin.slice(0, 2))!, 'Columbus Group');
+  for (const [key, m] of master) party(m.gstin, key.split('|')[0], m.name, m.state, m.salesPerson);
 
   const badGstins = new Map<string, string>();
   const noState = new Set<string>();
@@ -202,7 +238,7 @@ export function buildReport(parsed: ParsedFile[]): Report {
     l.stateUsed = state ?? '';
     const p = party(l.gstin, shown, l.party, l.stateUsed);
     addAmount(p, l.date.slice(0, 7), l.company, l.taxable);
-    if (!GROUP_GSTINS.has(l.gstin) && !master.has(l.gstin)) {
+    if (!GROUP_GSTINS.has(l.gstin) && !master.has(p.key)) {
       const votes = nameVotes.get(p.key) ?? new Map<string, number>();
       nameVotes.set(p.key, votes);
       const n = tidyName(l.party);
@@ -255,7 +291,7 @@ export function buildReport(parsed: ParsedFile[]): Report {
     return `${companyName(c as CompanyId)} ${monthLabel(m)}`;
   };
   if (replaced.size) add('info', 'Earlier figures replaced by the registers you added', list([...replaced].map(slotName)));
-  if (overlap.size) add('check', 'Two earlier reports hold the same months', `The first one added was used for ${list([...overlap].map(slotName))}.`);
+  if (overlap.size) add('check', 'Two earlier reports hold the same months', `The more recent report was used for ${list([...overlap].map(slotName))}.`);
   const both = [...anyLoaded].filter((s) => carried.has(s));
   if (both.length) {
     add('check', 'Credit notes or B2C added on top of an earlier month', `${list(both.map(slotName))}: no sale register was added, so the earlier figure was kept and these entries were added to it. If the earlier figure already had them, remove those files.`);
@@ -263,15 +299,19 @@ export function buildReport(parsed: ParsedFile[]): Report {
 
   // ---- checks on the files
   for (const f of parsed) {
-    if (f.type === 'unread') add('fix', `Not read: ${fileOnly(f.path)}`, f.reason);
+    if (f.type === 'unread') {
+      if (f.emptyFolder) add('fix', `Empty folder: ${f.path.replace(/\/$/, '')}`, 'There is no register in it. If this company had sales this month, add its sale register; without it those sales are missing. If it had none, remove this folder from the file list.');
+      else add('fix', `Not read: ${fileOnly(f.path)}`, f.reason);
+    }
+    if (f.type === 'report' && !f.months.length) add('info', `Party list: ${fileOnly(f.path)}`, `${f.rows.length} parties. Names, sales persons and regions come from it. Any amounts in it were not used, because the sheet does not say which month they belong to.`);
     if (f.type !== 'register') continue;
     if (!f.company) add('fix', `Which company is ${fileOnly(f.path)}?`, 'The heading and folder name do not match any of the 16 companies. Choose the company in the file list; until then the file is left out.');
     if (f.conflict) add('check', `Heading and folder disagree: ${fileOnly(f.path)}`, `The heading says ${companyName(f.company!)}, the folder says ${companyName(f.conflict)}. The heading was used.`);
     for (const n of f.notes) add('check', fileOnly(f.path), n);
-    const journals = lines.filter((l) => l.file === f.id && !l.duplicateOf && /journal/i.test(l.vchType));
-    if (journals.length) {
-      const net = round2(journals.reduce((s, l) => s + l.taxable, 0));
-      add('check', `Journal entries counted: ${fileOnly(f.path)}`, `${journals.length} journal ${journals.length > 1 ? 'entries' : 'entry'} for ${list([...new Set(journals.map((l) => l.party))])}, together ${rupees(net)}. Remove those rows from the file if they should not reduce sales.`);
+    const untaxed = lines.filter((l) => l.file === f.id && !l.duplicateOf && l.untaxedAdjustment);
+    if (untaxed.length) {
+      const net = round2(untaxed.reduce((s, l) => s + l.taxable, 0));
+      add('check', `Without GST, ${countUntaxed ? 'counted' : 'left out'}: ${fileOnly(f.path)}`, `${untaxed.length} ${untaxed.length > 1 ? 'notes or journals' : 'note or journal'} for ${list([...new Set(untaxed.map((l) => l.party))])}, together ${rupees(net)}.`);
     }
     if (f.statedTotal != null && Math.abs(f.statedTotal - f.sum) > 0.05) {
       add('fix', `Total does not match: ${fileOnly(f.path)}`, `The file says ${rupees(f.statedTotal)}, its rows add up to ${rupees(f.sum)}. The rows were used.`);
@@ -306,17 +346,36 @@ export function buildReport(parsed: ParsedFile[]): Report {
     if (none.length) add('check', `No files for ${monthLabel(m)}`, `${list(none.map((c) => companyName(c.id)), 16)}. Fine if there were no sales.`);
   }
 
+  if (master.size) {
+    const bought = [...parties.values()].filter((p) => Object.keys(p.amounts).length);
+    const fresh = bought.filter((p) => !master.has(p.key));
+    const noPerson = bought.filter((p) => master.has(p.key) && !p.salesPerson);
+    if (fresh.length) add('check', 'New parties, not in your list', `${list(fresh.map((p) => p.name), 20)}. They are at the end of the report with Sale Team Person blank.`);
+    if (noPerson.length) add('check', 'Sale Team Person is blank in your list', `${list(noPerson.map((p) => p.name), 20)}.`);
+  }
+
   // ---- order: group list first, then everyone else by name
   const rank = new Map(GROUP_PARTIES.map((p, i) => [p.gstin, i]));
   const all = [...parties.values()].sort((a, b) => {
     const ra = rank.get(a.gstin) ?? 999;
     const rb = rank.get(b.gstin) ?? 999;
+    if (master.size) {
+      const place = (p: Party) => (p.group === 'Columbus Group' ? 0 : 1e6) + (master.get(p.key)?.order ?? 5e5);
+      if (place(a) !== place(b)) return place(a) - place(b);
+    }
     return ra - rb || (a.name < b.name ? -1 : a.name > b.name ? 1 : a.state < b.state ? -1 : 1);
   });
 
+  // A year keeps every row its own earlier report had; the newest year can show the whole list.
+  const rowsOfYear = new Map<number, Set<string>>();
+  for (const e of earlier) {
+    const keys = e.rows.map((r) => (looksLikeGstin(r.gstin) ? r.gstin : `${r.gstin || 'Un - Registered'}|${tidyName(r.party)}|${r.state}`));
+    for (const y of new Set(e.months.map(fyStart))) rowsOfYear.set(y, new Set([...(rowsOfYear.get(y) ?? []), ...keys]));
+  }
+  const newest = Math.max(...months.map(fyStart));
   const years = [...new Set(months.map(fyStart))].sort().map((y) => {
     const ms = months.filter((m) => fyStart(m) === y);
-    return { label: fyLabel(y), months: ms, parties: all.filter((p) => rank.has(p.gstin) || ms.some((m) => p.amounts[m])) };
+    return { label: fyLabel(y), months: ms, parties: all.filter((p) => ms.some((m) => p.amounts[m]) || (master.size ? (listAll && y === newest) || rowsOfYear.get(y)?.has(p.key) : rank.has(p.gstin))) };
   });
 
   const partyTotal = (p: Party) => Object.values(p.amounts).reduce((s, m) => s + Object.values(m).reduce((t, v) => t + v, 0), 0);
@@ -331,12 +390,13 @@ export function buildReport(parsed: ParsedFile[]): Report {
 
   const files: FileResult[] = registers.map((f) => {
     const mine = lines.filter((l) => l.file === f.id);
-    const own = mine.filter((l) => !l.duplicateOf);
+    const own = mine.filter((l) => !l.duplicateOf && !l.leftOut);
     return {
       id: f.id,
       path: f.path,
       counted: own.length,
-      duplicates: mine.length - own.length,
+      duplicates: mine.filter((l) => l.duplicateOf).length,
+      leftOut: mine.filter((l) => l.leftOut).length,
       countedSum: round2(own.reduce((s, l) => s + l.taxable, 0)),
       totalMatches: f.statedTotal == null ? null : Math.abs(f.statedTotal - f.sum) <= 0.05,
     };
@@ -363,6 +423,7 @@ export function buildReport(parsed: ParsedFile[]): Report {
     boxes,
     total,
     groupTotal,
+    hasPartyList: master.size > 0,
     hasSalesPersons: [...master.values()].some((m) => m.salesPerson),
   };
 }

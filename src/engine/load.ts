@@ -32,7 +32,7 @@ export async function loadFiles(
   rarWasm: () => Promise<ArrayBuffer>,
   onProgress: (done: number, total: number, name: string) => void | Promise<void> = () => {},
 ): Promise<LoadResult> {
-  const { files, problems } = await unpack(input, rarWasm);
+  const { files, problems, emptyFolders } = await unpack(input, rarWasm);
   const prints = new Set(existing.map((e) => e.print));
   const ids = new Set(existing.map((e) => e.id));
   const added: Loaded[] = [];
@@ -52,6 +52,12 @@ export async function loadFiles(
       ids.add(id);
       added.push({ id, print, parsed: { ...parsed, id } });
     }
+  }
+  for (const folder of emptyFolders) {
+    const id = `${folder}/`;
+    if (ids.has(id)) continue;
+    ids.add(id);
+    added.push({ id, print: id, parsed: { type: 'unread', id, path: id, emptyFolder: true, reason: 'This folder is empty.' } });
   }
   return { added, problems, repeats };
 }
