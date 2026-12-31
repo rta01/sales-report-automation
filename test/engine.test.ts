@@ -177,8 +177,9 @@ describe('party list', () => {
     [day(6), 'Walk In Customer', 'TAX INVOICE', '6', 60, null, 5.4, 5.4],
   ]));
 
-  it('lists every party in list order with its sales person; new ones come last', async () => {
-    const r = await reportOf({ 'a/Sale.xlsx': sales(), 'list.xlsx': partyList() });
+  it('on request lists every party in list order with its sales person; new ones come last', async () => {
+    const { added } = await load({ 'a/Sale.xlsx': sales(), 'list.xlsx': partyList() });
+    const r = buildReport(added.map((a) => a.parsed), { listAll: true });
     expect(r.years[0].parties.map((p) => [p.name, p.salesPerson])).toEqual([
       ['COLUMBUS MARKETING PVT LTD', 'GROUP'],
       ['BETA STORES (KOCHI)', 'RAVI'],
@@ -192,9 +193,9 @@ describe('party list', () => {
   });
   it('remembers new parties for the next month, and a list added by hand wins over the remembered one', async () => {
     const first = await load({ 'a/Sale.xlsx': sales(), 'list.xlsx': partyList() });
-    const remembered = partyListOf(buildReport(first.added.map((a) => a.parsed)));
+    const remembered = partyListOf(buildReport(first.added.map((a) => a.parsed), { listAll: true }));
     const may = (await load({ 'b/Sale.xlsx': book(saleRows(INTL, [[day(35), 'Beta Stores', KERALA, '9', 10, 0.5]])) })).added.map((a) => a.parsed);
-    const next = buildReport([...may, remembered]);
+    const next = buildReport([...may, remembered], { listAll: true });
     const alpha = next.years[0].parties.find((p) => p.gstin === DELHI)!;
     expect(alpha).toMatchObject({ name: 'ALPHA TRADERS', isNew: false, amounts: {} });
     expect(next.years[0].parties).toHaveLength(6);
@@ -202,10 +203,16 @@ describe('party list', () => {
     const withList = (await load({ 'list2.xlsx': changed })).added.map((a) => a.parsed);
     expect(buildReport([...may, remembered, ...withList]).parties.find((p) => p.gstin === KERALA)!.salesPerson).toBe('NEW PERSON');
   });
-  it('can hide the parties without sales', async () => {
-    const { added } = await load({ 'a/Sale.xlsx': sales(), 'list.xlsx': partyList() });
-    const r = buildReport(added.map((a) => a.parsed), { listAll: false });
-    expect(r.years[0].parties.some((p) => p.name === 'NO SALES TRADERS')).toBe(false);
+  it('leaves out every party without sales, also when a bill and its credit note cancel out', async () => {
+    const gamma = gstin('03ABCDE1234F1Z');
+    const cancelled = book(saleRows(INTL, [[day(1), 'Gamma', gamma, '8', 50, 2], [day(2), 'Gamma', gamma, 'CN/8', -50, -2]]));
+    const files = { 'a/Sale.xlsx': sales(), 'b/Sale.xlsx': cancelled };
+    const withList = await reportOf({ ...files, 'list.xlsx': partyList() });
+    const without = await reportOf(files);
+    expect(withList.years[0].parties.map((p) => p.name)).toEqual(['COLUMBUS MARKETING PVT LTD', 'BETA STORES (KOCHI)', 'WALK IN CUSTOMER & CASH', 'ALPHA TRADERS', 'WALK IN']);
+    expect(without.years[0].parties.map((p) => p.name)).toEqual(['COLUMBUS MARKETING PVT LTD', 'ALPHA TRADERS', 'BETA STORES', 'WALK IN', 'WALK IN CUSTOMER']);
+    expect(withList.total).toBe(3900.3);
+    expect(without.total).toBe(3900.3);
   });
 });
 

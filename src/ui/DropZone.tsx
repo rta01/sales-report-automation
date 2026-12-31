@@ -34,10 +34,10 @@ export function DropZone({ saved, onForget, busy, compact, dragging, onAdd }: Pr
           </div>
           {saved > 0 ? (
             <p className="drop-hint">
-              {saved} parties are remembered on this computer and will all be listed. <button className="forget" onClick={onForget}>Forget them</button>
+              {saved} parties are remembered on this computer, with their names and sales persons. <button className="forget" onClick={onForget}>Forget them</button>
             </p>
           ) : (
-            <p className="drop-hint">Add your party list too, once. Every party on it is then listed each month, also without sales.</p>
+            <p className="drop-hint">Add your party list too, once. Party names and sales persons then come from it each month.</p>
           )}
         </>
       )}

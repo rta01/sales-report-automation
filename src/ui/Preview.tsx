@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { COMPANIES } from '../engine/companies';
-import { monthLabel, type Party, type Report } from '../engine/report';
+import { hasSales, monthLabel, type Party, type Report } from '../engine/report';
 import { REPORT_KINDS, type ReportKind } from '../engine/summaries';
 import { SplitTable } from './SplitTable';
 import { money } from './format';
@@ -8,7 +8,7 @@ import { money } from './format';
 const PAGE = 60;
 
 /** The report on screen: a tab for each of the three, whichever ones are chosen for download. */
-export function Preview({ report, showSales }: { report: Report; showSales: boolean }) {
+export function Preview({ report, showSales, listAll }: { report: Report; showSales: boolean; listAll: boolean }) {
   const [kind, setKind] = useState<ReportKind>('party');
   const tabs = (
     <div className="tabs" role="group" aria-label="Report shown">
@@ -17,10 +17,10 @@ export function Preview({ report, showSales }: { report: Report; showSales: bool
       ))}
     </div>
   );
-  return kind === 'party' ? <PartyTable report={report} showSales={showSales} tabs={tabs} /> : <SplitTable report={report} kind={kind} tabs={tabs} />;
+  return kind === 'party' ? <PartyTable report={report} showSales={showSales} listAll={listAll} tabs={tabs} /> : <SplitTable report={report} kind={kind} tabs={tabs} />;
 }
 
-function PartyTable({ report, showSales, tabs }: { report: Report; showSales: boolean; tabs: ReactNode }) {
+function PartyTable({ report, showSales, listAll, tabs }: { report: Report; showSales: boolean; listAll: boolean; tabs: ReactNode }) {
   const [month, setMonth] = useState('all');
   const [group, setGroup] = useState('all');
   const [query, setQuery] = useState('');
@@ -34,10 +34,10 @@ function PartyTable({ report, showSales, tabs }: { report: Report; showSales: bo
       .filter((p) => (group === 'all' || p.group === group) && (!q || `${p.name} ${p.gstin} ${p.state}`.toLowerCase().includes(q)))
       .map((p: Party) => {
         const cells = COMPANIES.map((c) => active.reduce((s, m) => s + (p.amounts[m]?.[c.id] ?? 0), 0));
-        return { p, cells, total: cells.reduce((a, b) => a + b, 0), any: active.some((m) => p.amounts[m]) };
+        return { p, cells, total: cells.reduce((a, b) => a + b, 0), any: hasSales(p, active) };
       })
-      .filter((r) => r.any || inReport.has(r.p.key));
-  }, [report, group, query, active.join()]);
+      .filter((r) => r.any || (listAll && inReport.has(r.p.key)));
+  }, [report, listAll, group, query, active.join()]);
 
   const totals = COMPANIES.map((_, i) => rows.reduce((s, r) => s + r.cells[i], 0));
 

@@ -70,7 +70,7 @@ export interface Report {
 export interface ReportOptions {
   /** Count credit notes, debit notes and journals that carry no GST. */
   countUntaxed?: boolean;
-  /** With a party list: also show the parties that bought nothing. */
+  /** Also show the parties that bought nothing. Off by default. */
   listAll?: boolean;
 }
 
@@ -86,6 +86,10 @@ export const fyMonths = (start: number) =>
     const m = ((3 + i) % 12) + 1;
     return `${m < 4 ? start + 1 : start}-${String(m).padStart(2, '0')}`;
   });
+
+/** False when a party has no entry in these months, or only entries that cancel out to zero. */
+export const hasSales = (p: Party, months: string[]) =>
+  months.some((m) => Object.values(p.amounts[m] ?? {}).some((v) => v !== 0));
 
 const rupees = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const tidyName = (s: string) => s.replace(/\s+/g, ' ').trim().toUpperCase();
@@ -137,7 +141,7 @@ function removeRepeats(files: RegisterFile[]) {
   return lines;
 }
 
-export function buildReport(parsed: ParsedFile[], { countUntaxed = true, listAll = true }: ReportOptions = {}): Report {
+export function buildReport(parsed: ParsedFile[], { countUntaxed = true, listAll = false }: ReportOptions = {}): Report {
   const registers = parsed.filter((f): f is RegisterFile => f.type === 'register');
   // A plain party list is the most deliberate source, then the report with the latest month.
   const lastMonth = (e: EarlierReport) => (e.saved ? '' : e.months[e.months.length - 1] ?? '9999');
@@ -350,7 +354,7 @@ export function buildReport(parsed: ParsedFile[], { countUntaxed = true, listAll
   }
 
   if (master.size) {
-    const bought = [...parties.values()].filter((p) => Object.keys(p.amounts).length);
+    const bought = [...parties.values()].filter((p) => hasSales(p, months));
     const fresh = bought.filter((p) => !master.has(p.key));
     const noPerson = bought.filter((p) => master.has(p.key) && !p.salesPerson);
     if (fresh.length) add('check', 'New parties, not in your list', `${list(fresh.map((p) => p.name), 20)}. They are added at the end of the report, marked yellow, with Sale Team Person blank.`);
@@ -369,16 +373,11 @@ export function buildReport(parsed: ParsedFile[], { countUntaxed = true, listAll
     return ra - rb || (a.name < b.name ? -1 : a.name > b.name ? 1 : a.state < b.state ? -1 : 1);
   });
 
-  // A year keeps every row its own earlier report had; the newest year can show the whole list.
-  const rowsOfYear = new Map<number, Set<string>>();
-  for (const e of earlier) {
-    const keys = e.rows.map((r) => (looksLikeGstin(r.gstin) ? r.gstin : `${r.gstin || 'Un - Registered'}|${tidyName(r.party)}|${r.state}`));
-    for (const y of new Set(e.months.map(fyStart))) rowsOfYear.set(y, new Set([...(rowsOfYear.get(y) ?? []), ...keys]));
-  }
+  // A party without sales is left out of every year. On request the newest year shows the whole list.
   const newest = Math.max(...months.map(fyStart));
   const years = [...new Set(months.map(fyStart))].sort().map((y) => {
     const ms = months.filter((m) => fyStart(m) === y);
-    return { label: fyLabel(y), months: ms, parties: all.filter((p) => ms.some((m) => p.amounts[m]) || (master.size ? (listAll && y === newest) || rowsOfYear.get(y)?.has(p.key) : rank.has(p.gstin))) };
+    return { label: fyLabel(y), months: ms, parties: all.filter((p) => hasSales(p, ms) || (listAll && y === newest)) };
   });
 
   const partyTotal = (p: Party) => Object.values(p.amounts).reduce((s, m) => s + Object.values(m).reduce((t, v) => t + v, 0), 0);

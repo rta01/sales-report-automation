@@ -4,7 +4,7 @@ import type { CompanyId } from '../engine/companies';
 import { excelName, toExcel } from '../engine/excel';
 import { loadFiles, type Loaded } from '../engine/load';
 import type { EarlierReport } from '../engine/parse';
-import { buildReport, monthLabel, partyListOf } from '../engine/report';
+import { buildReport, hasSales, monthLabel, partyListOf } from '../engine/report';
 import { REPORT_KINDS, type ReportKind } from '../engine/summaries';
 import { DropZone } from './DropZone';
 import { FileList } from './FileList';
@@ -28,7 +28,7 @@ export function App() {
   const [allMonths, setAllMonths] = useState(false);
   const [fillSales, setFillSales] = useState(true);
   const [workings, setWorkings] = useState(true);
-  const [listAll, setListAll] = useState(true);
+  const [listAll, setListAll] = useState(false);
   const [countUntaxed, setCountUntaxed] = useState(true);
   const [saved, setSaved] = useState<EarlierReport | null>(readSaved);
   const remember = useCallback((list: EarlierReport | null) => { writeSaved(list); setSaved(list); }, []);
@@ -110,9 +110,9 @@ export function App() {
         if (i) await new Promise((r) => setTimeout(r, 600));
         download(data, excelName(report, kind));
       }
-      // New parties join the remembered list, so they are listed next month even without sales.
+      // New parties join the remembered list, so their names and sales persons are known next month.
       // Written for the next visit only: this month's new parties stay marked as new on this page.
-      if (report.hasPartyList) writeSaved(partyListOf(buildReport(saved ? [...parsed, saved] : parsed, { countUntaxed })));
+      if (report.hasPartyList) writeSaved(partyListOf(buildReport(saved ? [...parsed, saved] : parsed, { countUntaxed, listAll: true })));
     } catch (e) {
       setMessage([`The Excel file could not be written. ${e instanceof Error ? e.message : ''}`]);
     } finally {
@@ -128,7 +128,7 @@ export function App() {
             <h1>Columbus Group <span className="keep">party-wise</span> sales</h1>
             <p>
               {ready
-                ? `${report.months.length === 1 ? monthLabel(report.months[0]) : `${monthLabel(report.months[0])} to ${monthLabel(report.months[report.months.length - 1])}`}, ${report.parties.filter((p) => Object.keys(p.amounts).length).length} parties`
+                ? `${report.months.length === 1 ? monthLabel(report.months[0]) : `${monthLabel(report.months[0])} to ${monthLabel(report.months[report.months.length - 1])}`}, ${report.parties.filter((p) => hasSales(p, report.months)).length} parties`
                 : 'Add the month’s sale registers, credit notes and B2C files. The report is built from them, voucher by voucher.'}
             </p>
           </div>
@@ -173,14 +173,14 @@ export function App() {
                   <label><input type="checkbox" checked={fillSales} onChange={(e) => setFillSales(e.target.checked)} /> Party wise: fill Sale Team Person</label>
                 )}
                 {party && report.hasPartyList && (
-                  <label><input type="checkbox" checked={listAll} onChange={(e) => setListAll(e.target.checked)} /> Party wise: list every party, also those with no sales</label>
+                  <label><input type="checkbox" checked={listAll} onChange={(e) => setListAll(e.target.checked)} /> Party wise: also list parties with no sales</label>
                 )}
               </fieldset>
             </section>
           )}
 
           {started && <Issues issues={report.issues} />}
-          {ready && <Preview report={report} showSales={fillSales && report.hasSalesPersons} />}
+          {ready && <Preview report={report} showSales={fillSales && report.hasSalesPersons} listAll={listAll} />}
           {started && (
             <FileList
               parsed={parsed}

@@ -29,7 +29,7 @@ Anyone who has the address can open the page, but they see an empty page: no com
 ## Every month
 
 1. Drop the month's zip or rar on the page.
-2. The first time, also drop your party list. The browser remembers it, so every party is listed each month, also without sales. New parties are added at the end, marked yellow.
+2. The first time, also drop your party list. The browser remembers it, so names and sales persons are filled in each month. Parties without sales are left out. New parties are added at the end, marked yellow.
 3. To keep earlier months in the same report, also drop the last report.
 4. Read the **Checks** list. Red points need action before you use the report.
 5. Tick the reports you want: all three, two or one. Then click **Download**. Each report is its own Excel file, with one sheet per financial year. If the browser asks, allow several downloads.
